@@ -6,6 +6,7 @@ import {
   govLabel,
   lensLabel,
   listJoin,
+  frameMoney,
   money,
   onLang,
   payLabel,
@@ -87,6 +88,10 @@ function cartSubtotal() {
 function addToCart(product, lensId, qty) {
   if (!product || product.stock <= 0) {
     toast(t("outToast"));
+    return false;
+  }
+  if (!Number(product.price)) {
+    toast(t("priceUnset"));
     return false;
   }
   const cart = getCart();
@@ -238,6 +243,10 @@ function openBuy(id, qty) {
     toast(t("outToast"));
     return;
   }
+  if (!Number(product.price)) {
+    toast(t("priceUnset"));
+    return;
+  }
   const dialog = document.getElementById("buy-choice");
   dialog.dataset.product = product.id;
   dialog.dataset.qty = String(Math.max(1, Math.min(5, Number(qty) || 1)));
@@ -265,7 +274,7 @@ function card(product) {
         </span>
         <span class="card-brand">${esc(brandLabel(product.brand))}</span>
         <span class="card-name">${esc(productName(product.name))}</span>
-        <span class="card-price${discount ? " is-sale" : ""}">${discount ? `<s>${money(product.old_price)}</s>` : ""}<strong>${money(product.price)}</strong></span>
+        <span class="card-price${discount ? " is-sale" : ""}">${discount ? `<s>${money(product.old_price)}</s>` : ""}<strong>${frameMoney(product.price)}</strong></span>
       </a>
     </article>
   `;
@@ -387,7 +396,7 @@ function productHtml(id) {
         <div class="pdp-info">
           <p class="card-brand">${esc(brandLabel(product.brand))}</p>
           <h1>${esc(shown)}</h1>
-          <div class="price-row${discount ? " is-sale" : ""}"><strong>${money(product.price)}</strong>${discount ? `<s>${money(product.old_price)}</s><span class="badge">SALE</span>` : ""}</div>
+          <div class="price-row${discount ? " is-sale" : ""}"><strong>${frameMoney(product.price)}</strong>${discount ? `<s>${money(product.old_price)}</s><span class="badge">SALE</span>` : ""}</div>
           <p class="lead">${esc(productText(product.name, product.description))}</p>
           <div class="facts">
             <span>${esc(term(product.color))} · ${esc(term(product.category))} · ${esc(term(product.audience))}</span>
@@ -396,7 +405,7 @@ function productHtml(id) {
           </div>
           <div class="buy-row">
             <label>${esc(t("qty"))}<input id="buy-qty" type="number" min="1" max="${Math.max(1, Math.min(product.stock, 5))}" value="1" ${product.stock ? "" : "disabled"}></label>
-            <button class="btn" type="button" data-buy="${esc(product.id)}" ${product.stock ? "" : "disabled"}>${product.stock ? esc(t("buy")) : esc(t("soldOut"))}</button>
+            <button class="btn" type="button" data-buy="${esc(product.id)}" ${product.stock && Number(product.price) ? "" : "disabled"}>${product.stock ? (Number(product.price) ? esc(t("buy")) : esc(t("priceUnset"))) : esc(t("soldOut"))}</button>
           </div>
           <p class="note">${esc(t("buyNote"))}</p>
         </div>
@@ -855,7 +864,7 @@ function bind(route, token) {
       products: catalog,
       initialId: route.id,
       lenses,
-      money,
+      money: frameMoney,
       onAdd(product, lens) {
         if (addToCart(product, lens, 1)) toast(`${esc(t("added", { name: productName(product.name) }))} <a href="#/cart">${esc(t("viewBag"))}</a>`);
       },
@@ -902,7 +911,7 @@ function renderSearch(text) {
     <a href="#/product/${encodeURIComponent(item.id)}">
       <img src="${esc(item.image)}" alt="">
       <span>${esc(productName(item.name))}<br><small class="muted">${esc(brandLabel(item.brand))}</small></span>
-      <em>${money(item.price)}</em>
+      <em>${frameMoney(item.price)}</em>
     </a>
   `).join("") + `<a class="search-all" href="${shopHref({ q })}">${esc(t("searchAll"))}</a>`;
 }

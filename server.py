@@ -263,6 +263,8 @@ def _build_order(body: dict) -> dict:
         product = get_product(product_id)
         if product is None or str(product.get("store_id") or "moslem") != "moslem":
             raise ValueError("أحد الإطارات لم يعد متاحاً.")
+        if int(product.get("price") or 0) <= 0:
+            raise ValueError("سعر هذا الإطار غير محدد بعد.")
         try:
             qty = int(raw.get("qty") or 0)
         except (TypeError, ValueError):
@@ -416,7 +418,7 @@ def _save_admin_product(body: dict) -> dict:
     if badge not in {"", "bestseller", "sale"}:
         badge = ""
     try:
-        price = int(body.get("price"))
+        price = int(body.get("price") or 0)
         old_price = int(body.get("old_price") if body.get("old_price") not in (None, "") else price)
         stock = int(body.get("stock") if body.get("stock") not in (None, "") else 8)
     except (TypeError, ValueError) as exc:

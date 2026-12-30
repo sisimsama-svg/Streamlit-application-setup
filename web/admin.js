@@ -39,7 +39,8 @@ function esc(value) {
 }
 
 function money(value) {
-  return `${Number(value || 0).toLocaleString("en-EG")} ج.م`;
+  if (!Number(value)) return "السعر غير محدد";
+  return `${Number(value).toLocaleString("en-EG")} ج.م`;
 }
 
 function uid() {
@@ -111,7 +112,9 @@ function fill(product) {
   document.getElementById("form-title").textContent = `تعديل: ${product.name}`;
   for (const key of ["brand", "name", "old_price", "price", "audience", "kind", "category", "badge", "stock"]) {
     const field = editor.elements[key];
-    if (field) field.value = product[key] ?? "";
+    if (!field) continue;
+    if ((key === "price" || key === "old_price") && !Number(product[key])) field.value = "";
+    else field.value = product[key] ?? "";
   }
   window.scrollTo(0, 0);
 }
@@ -157,7 +160,7 @@ function render(products) {
       <div>
         <h3>${esc(item.name)}</h3>
         <p>${esc(item.brand)} · ${esc(item.audience)} · ${esc(item.kind)}${item.badge === "bestseller" ? " · BESTSELLER" : ""}</p>
-        <p><s>${esc(money(item.old_price))}</s> ${esc(money(item.price))}</p>
+        <p>${Number(item.old_price) > Number(item.price) ? `<s>${esc(money(item.old_price))}</s> ` : ""}${esc(money(item.price))}</p>
       </div>
       <div class="btns">
         <button type="button" data-edit="${esc(item.id)}">تعديل</button>

@@ -298,6 +298,26 @@
         "مستطيل"
       ],
       "store_id": "moslem"
+    },
+    {
+      "id": "persol-black",
+      "name": "بيرسول أسود",
+      "brand": "Persol",
+      "price": 0,
+      "old_price": 0,
+      "category": "مربع",
+      "kind": "طبية",
+      "audience": "رجالي",
+      "rating": 5,
+      "sold": 0,
+      "stock": 8,
+      "color": "أسود",
+      "description": "إطار طبي رجالي أسود من بيرسول، بعدسات شفافة.",
+      "face_shapes": [
+        "دائري"
+      ],
+      "asset": "persol_black.png",
+      "store_id": "moslem"
     }
   ]
 }

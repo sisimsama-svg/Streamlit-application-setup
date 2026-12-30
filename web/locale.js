@@ -57,6 +57,7 @@ const TEXT = {
   suits: { ar: "يناسب الوجه: {shapes}", en: "Suits: {shapes}" },
   qty: { ar: "الكمية", en: "Qty" },
   soldOut: { ar: "نفد", en: "Sold out" },
+  priceUnset: { ar: "السعر غير محدد", en: "Price not set" },
   outLong: { ar: "نفد من التشكيلة", en: "Sold out" },
   lastN: { ar: "آخر {n} قطع", en: "Last {n} left" },
   available: { ar: "متوفر", en: "In stock" },
@@ -272,6 +273,7 @@ const NAMES = {
   "مسلم دائري شمسي": "Muslim Round Sun",
   "مسلم أطفال شمسية": "Muslim Kids Sun",
   "مسلم أطفال رياضية": "Muslim Kids Sport",
+  "بيرسول أسود": "Persol Black",
 };
 
 const DESCS = {
@@ -291,6 +293,7 @@ const DESCS = {
   "مسلم دائري شمسي": "Round sunglasses from the shop with dark lenses and a gold frame. They soften square and rectangular faces.",
   "مسلم أطفال شمسية": "Small kids’ sunglasses from the shop, with dark lenses and a light frame.",
   "مسلم أطفال رياضية": "Kids’ sport sunglasses from the shop, with a wrap frame and dark lenses.",
+  "بيرسول أسود": "A men’s black Persol medical frame with clear lenses.",
 };
 
 const GOV = {
@@ -383,6 +386,11 @@ export function term(value) {
 export function money(amount) {
   const number = new Intl.NumberFormat("en-EG", { maximumFractionDigits: 0 }).format(Number(amount) || 0);
   return getLang() === "en" ? `EGP ${number}` : `${number} ج.م`;
+}
+
+export function frameMoney(amount) {
+  if (!Number(amount)) return t("priceUnset");
+  return money(amount);
 }
 
 export function productName(name) {
