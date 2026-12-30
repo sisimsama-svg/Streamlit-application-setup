@@ -189,6 +189,7 @@ const TEXT = {
   flipCam: { ar: "تبديل الكاميرا", en: "Flip camera" },
   stopCam: { ar: "إيقاف", en: "Stop" },
   lookStraight: { ar: "انظر مباشرة إلى الكاميرا حتى يثبت الإطار", en: "Look straight at the camera so the frame stays steady" },
+  fitFace: { ar: "انظر مباشرة للكاميرا، جاري قياس الوش", en: "Look straight at the camera while the face is measured" },
   camUnavailable: { ar: "الكاميرا غير متاحة", en: "Camera unavailable" },
   camFail: { ar: "تعذر فتح الكاميرا.", en: "The camera could not be opened." },
   camDenied: { ar: "لم يُسمح بالكاميرا. اسمح بها من أيقونة القفل بجانب العنوان ثم أعد المحاولة.", en: "Camera permission was denied. Allow it from the lock icon beside the address, then try again." },

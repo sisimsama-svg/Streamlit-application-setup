@@ -85,6 +85,126 @@ function point(landmarks, index, width, height) {
   return [mark.x * width, mark.y * height];
 }
 
+const FACE_FOV = (63 * Math.PI) / 180;
+const CANON_FACE = 15.48619;
+const CANON_EYE_Y = 2.624618;
+const CANON_BRIDGE_Z = 5.236015;
+
+function matrixOf(matrix) {
+  if (!matrix) return null;
+  const data = matrix.data || matrix;
+  return data && data.length === 16 ? data : null;
+}
+
+function applyMatrix(m, x, y, z) {
+  return [
+    m[0] * x + m[4] * y + m[8] * z + m[12],
+    m[1] * x + m[5] * y + m[9] * z + m[13],
+    m[2] * x + m[6] * y + m[10] * z + m[14],
+  ];
+}
+
+function projectPoint(point, width, height) {
+  const z = point[2];
+  if (!(z < -1)) return null;
+  const focal = height / 2 / Math.tan(FACE_FOV / 2);
+  return [width / 2 + (point[0] * focal) / -z, height / 2 - (point[1] * focal) / -z];
+}
+
+function projectCanonical(matrix, point, width, height) {
+  return projectPoint(applyMatrix(matrix, point[0], point[1], point[2]), width, height);
+}
+
+function blendMatrix(prev, next, amount) {
+  if (!prev) return Float32Array.from(next);
+  const out = new Float32Array(16);
+  for (let i = 0; i < 16; i += 1) out[i] = prev[i] + (next[i] - prev[i]) * amount;
+  out[3] = 0;
+  out[7] = 0;
+  out[11] = 0;
+  out[15] = 1;
+  return out;
+}
+
+function squareToQuad(x0, y0, x1, y1, x2, y2, x3, y3) {
+  const dx1 = x1 - x2;
+  const dx2 = x3 - x2;
+  const dx3 = x0 - x1 + x2 - x3;
+  const dy1 = y1 - y2;
+  const dy2 = y3 - y2;
+  const dy3 = y0 - y1 + y2 - y3;
+  if (Math.abs(dx3) < 1e-8 && Math.abs(dy3) < 1e-8) {
+    return [x1 - x0, x3 - x0, x0, y1 - y0, y3 - y0, y0, 0, 0, 1];
+  }
+  const den = dx1 * dy2 - dx2 * dy1;
+  if (Math.abs(den) < 1e-8) return null;
+  const g = (dx3 * dy2 - dx2 * dy3) / den;
+  const h = (dx1 * dy3 - dx3 * dy1) / den;
+  return [x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h, 1];
+}
+
+function mapQuad(H, u, v) {
+  const w = H[6] * u + H[7] * v + H[8];
+  if (Math.abs(w) < 1e-8) return null;
+  return [(H[0] * u + H[1] * v + H[2]) / w, (H[3] * u + H[4] * v + H[5]) / w];
+}
+
+function affineTriangle(s0, s1, s2, d0, d1, d2) {
+  const den = s0[0] * (s1[1] - s2[1]) + s1[0] * (s2[1] - s0[1]) + s2[0] * (s0[1] - s1[1]);
+  if (Math.abs(den) < 1e-6) return null;
+  const a = (d0[0] * (s1[1] - s2[1]) + d1[0] * (s2[1] - s0[1]) + d2[0] * (s0[1] - s1[1])) / den;
+  const c = (d0[0] * (s2[0] - s1[0]) + d1[0] * (s0[0] - s2[0]) + d2[0] * (s1[0] - s0[0])) / den;
+  const e = (d0[0] * (s1[0] * s2[1] - s2[0] * s1[1]) + d1[0] * (s2[0] * s0[1] - s0[0] * s2[1]) + d2[0] * (s0[0] * s1[1] - s1[0] * s0[1])) / den;
+  const b = (d0[1] * (s1[1] - s2[1]) + d1[1] * (s2[1] - s0[1]) + d2[1] * (s0[1] - s1[1])) / den;
+  const d = (d0[1] * (s2[0] - s1[0]) + d1[1] * (s0[0] - s2[0]) + d2[1] * (s1[0] - s0[0])) / den;
+  const f = (d0[1] * (s1[0] * s2[1] - s2[0] * s1[1]) + d1[1] * (s2[0] * s0[1] - s0[0] * s2[1]) + d2[1] * (s0[0] * s1[1] - s1[0] * s0[1])) / den;
+  return [a, b, c, d, e, f];
+}
+
+function drawPerspective(ctx, image, quad) {
+  const H = squareToQuad(quad[0][0], quad[0][1], quad[1][0], quad[1][1], quad[2][0], quad[2][1], quad[3][0], quad[3][1]);
+  if (!H) return;
+  const cols = 18;
+  const rows = 8;
+  const base = ctx.getTransform();
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const u0 = col / cols;
+      const v0 = row / rows;
+      const u1 = (col + 1) / cols;
+      const v1 = (row + 1) / rows;
+      const d00 = mapQuad(H, u0, v0);
+      const d10 = mapQuad(H, u1, v0);
+      const d11 = mapQuad(H, u1, v1);
+      const d01 = mapQuad(H, u0, v1);
+      if (!d00 || !d10 || !d11 || !d01) continue;
+      const s00 = [u0 * image.width, v0 * image.height];
+      const s10 = [u1 * image.width, v0 * image.height];
+      const s11 = [u1 * image.width, v1 * image.height];
+      const s01 = [u0 * image.width, v1 * image.height];
+      drawMappedTriangle(ctx, image, base, s00, s10, s11, d00, d10, d11);
+      drawMappedTriangle(ctx, image, base, s00, s11, s01, d00, d11, d01);
+    }
+  }
+  ctx.setTransform(base);
+}
+
+function drawMappedTriangle(ctx, image, base, s0, s1, s2, d0, d1, d2) {
+  const affine = affineTriangle(s0, s1, s2, d0, d1, d2);
+  if (!affine) return;
+  ctx.setTransform(base);
+  ctx.beginPath();
+  ctx.moveTo(d0[0], d0[1]);
+  ctx.lineTo(d1[0], d1[1]);
+  ctx.lineTo(d2[0], d2[1]);
+  ctx.closePath();
+  ctx.save();
+  ctx.clip();
+  ctx.transform(affine[0], affine[1], affine[2], affine[3], affine[4], affine[5]);
+  ctx.drawImage(image, 0, 0);
+  ctx.restore();
+}
+
 function shapeFrom(landmarks, width, height) {
   if (!landmarks || landmarks.length <= LM.cheekR) return null;
   const xy = (index) => point(landmarks, index, width, height);
@@ -107,6 +227,7 @@ async function createLandmarker() {
     numFaces: 1,
     runningMode: "VIDEO",
     outputFaceBlendshapes: false,
+    outputFacialTransformationMatrixes: true,
   };
   try {
     return await vision.FaceLandmarker.createFromOptions(fileset, {
@@ -155,13 +276,16 @@ export function mountTryOn(root, options) {
   let stopped = false;
   let tracker = null;
   let facing = "user";
-  let smooth = null;
   let missed = 0;
   let pendingKey = "";
   let pendingCount = 0;
   let stableKey = "";
   let glasses = null;
   let lastTs = 0;
+  let fit = null;
+  let fitCount = 0;
+  let fitFace = 0;
+  let poseMatrix = null;
   const state = { scale: 100, dy: 0 };
   const temples = new Map();
 
@@ -179,7 +303,7 @@ export function mountTryOn(root, options) {
               </div>
             </div>
             <canvas id="stage-canvas" hidden></canvas>
-            <p class="hint" id="turn-hint" hidden>${esc(t("lookStraight"))}</p>
+            <p class="hint" id="turn-hint" hidden>${esc(t("fitFace"))}</p>
             <div class="stage-bar" id="stage-bar" hidden>
               <button type="button" id="shot">${esc(t("capture"))}</button>
               <button type="button" id="flip">${esc(t("flipCam"))}</button>
@@ -319,6 +443,10 @@ export function mountTryOn(root, options) {
     if (stream) stream.getTracks().forEach((track) => track.stop());
     stream = null;
     video.srcObject = null;
+    fit = null;
+    fitCount = 0;
+    fitFace = 0;
+    poseMatrix = null;
     canvas.hidden = true;
     root.querySelector("#stage-bar").hidden = true;
     turnHint.hidden = true;
@@ -332,6 +460,10 @@ export function mountTryOn(root, options) {
       throw Object.assign(new Error("no camera"), { name: "SecurityError" });
     }
     if (stream) stream.getTracks().forEach((track) => track.stop());
+    fit = null;
+    fitCount = 0;
+    fitFace = 0;
+    poseMatrix = null;
     empty.hidden = false;
     empty.innerHTML = `<div><h2>${esc(t("openingCam"))}</h2><p>${esc(t("openingCamBody"))}</p></div>`;
     stream = await navigator.mediaDevices.getUserMedia({
@@ -390,32 +522,49 @@ export function mountTryOn(root, options) {
         lastTs = ts;
         const result = tracker.detectForVideo(video, ts);
         const marks = result?.faceLandmarks?.[0];
-        if (marks) {
+        const matrix = matrixOf(result?.facialTransformationMatrixes?.[0]);
+        if (marks && matrix) {
           missed = 0;
+          poseMatrix = blendMatrix(poseMatrix, matrix, 0.48);
           const right = point(marks, LM.eyeR, width, height);
           const left = point(marks, LM.eyeL, width, height);
           if (right && left) {
-            if (!smooth) smooth = { x1: right[0], y1: right[1], x2: left[0], y2: left[1] };
-            else {
-              const blend = 0.42;
-              smooth.x1 += (right[0] - smooth.x1) * blend;
-              smooth.y1 += (right[1] - smooth.y1) * blend;
-              smooth.x2 += (left[0] - smooth.x2) * blend;
-              smooth.y2 += (left[1] - smooth.y2) * blend;
-            }
-            drawGlasses(marks, width, height);
             const eyeDist = dist(right, left);
             const nose = point(marks, LM.nose, width, height);
-            const mid = (right[0] + left[0]) / 2;
-            const turned = nose ? Math.abs(nose[0] - mid) / Math.max(eyeDist, 1) > 0.2 : false;
-            turnHint.hidden = !turned;
+            const midX = (right[0] + left[0]) / 2;
+            const midY = (right[1] + left[1]) / 2;
+            const axisX = (left[0] - right[0]) / Math.max(eyeDist, 1);
+            const axisY = (left[1] - right[1]) / Math.max(eyeDist, 1);
+            const turned = nose ? Math.abs((nose[0] - midX) * axisX + (nose[1] - midY) * axisY) / Math.max(eyeDist, 1) > 0.16 : false;
+            if (!fit) {
+              const cheekA = point(marks, LM.cheekL, width, height);
+              const cheekB = point(marks, LM.cheekR, width, height);
+              const sideA = projectCanonical(poseMatrix, [-7.743095, 2.364999, -2.005167], width, height);
+              const sideB = projectCanonical(poseMatrix, [7.743095, 2.364999, -2.005167], width, height);
+              turnHint.hidden = false;
+              turnHint.textContent = t("fitFace");
+              if (!turned && cheekA && cheekB && sideA && sideB) {
+                const seen = dist(sideA, sideB);
+                if (seen > 8) {
+                  fitFace += dist(cheekA, cheekB) / seen;
+                  fitCount += 1;
+                  if (fitCount >= 18) fit = { ratio: fitFace / fitCount };
+                }
+              }
+            } else {
+              turnHint.hidden = true;
+              drawGlasses(poseMatrix, width, height);
+            }
             const key = shapeFrom(marks, width, height);
             if (key) rememberShape(key);
           }
         } else {
           missed += 1;
           if (missed > 12) {
-            smooth = null;
+            poseMatrix = null;
+            fit = null;
+            fitCount = 0;
+            fitFace = 0;
             turnHint.hidden = true;
           }
         }
@@ -426,77 +575,24 @@ export function mountTryOn(root, options) {
     ctx.restore();
   }
 
-  function drawGlasses(marks, width, height) {
-    if (!glasses) return;
-    const eyeA = point(marks, LM.eyeR, width, height);
-    const eyeB = point(marks, LM.eyeL, width, height);
-    if (!eyeA || !eyeB) return;
-    const eyeDist = dist(eyeA, eyeB);
-    if (eyeDist < 12) return;
-    const cheekA = point(marks, LM.cheekL, width, height);
-    const cheekB = point(marks, LM.cheekR, width, height);
-    const nose = point(marks, LM.nose, width, height);
-    const bridge = point(marks, LM.bridge, width, height);
-    const face = cheekA && cheekB ? dist(cheekA, cheekB) : eyeDist * 2.35;
-    const drawW = face * 0.98 * (state.scale / 100);
-    const drawH = drawW * (glasses.height / Math.max(glasses.width, 1));
-    const angle = Math.atan2(eyeB[1] - eyeA[1], eyeB[0] - eyeA[0]);
-    const midX = (eyeA[0] + eyeB[0]) / 2;
-    const midY = (eyeA[1] + eyeB[1]) / 2;
-    const yaw = nose ? Math.max(-0.46, Math.min(0.46, (nose[0] - midX) / eyeDist)) : 0;
-    const cx = midX + yaw * eyeDist * 0.08;
-    const cy = midY + drawH * 0.16 + state.dy * 0.45;
-    if (!smooth.pose) smooth.pose = { cx, cy, angle, drawW, yaw };
-    else {
-      const pose = smooth.pose;
-      pose.cx += (cx - pose.cx) * 0.38;
-      pose.cy += (cy - pose.cy) * 0.38;
-      pose.angle += (angle - pose.angle) * 0.38;
-      pose.drawW += (drawW - pose.drawW) * 0.38;
-      pose.yaw += (yaw - pose.yaw) * 0.38;
-    }
-    const pose = smooth.pose;
-    const poseH = pose.drawW * (glasses.height / Math.max(glasses.width, 1));
-    drawTemples(pose, poseH, cheekA, cheekB);
-    ctx.save();
-    ctx.globalAlpha = 0.24;
-    ctx.filter = "blur(5px)";
-    drawFrame(pose.cx, pose.cy + poseH * 0.045, pose.drawW, poseH, pose.angle, pose.yaw, false);
-    ctx.restore();
-    drawFrame(pose.cx, pose.cy, pose.drawW, poseH, pose.angle, pose.yaw, true);
-  }
-
-  const layer = document.createElement("canvas");
-  const layerCtx = layer.getContext("2d");
-
-  function drawFrame(cx, cy, drawW, drawH, angle, yaw, glint) {
-    const pad = 8;
-    layer.width = Math.max(1, Math.ceil(drawW + pad * 2));
-    layer.height = Math.max(1, Math.ceil(drawH + pad * 2));
-    layerCtx.setTransform(1, 0, 0, 1, 0, 0);
-    layerCtx.clearRect(0, 0, layer.width, layer.height);
-    const turn = Math.max(-0.42, Math.min(0.42, yaw));
-    layerCtx.save();
-    layerCtx.translate(pad + drawW / 2, pad + drawH / 2);
-    layerCtx.transform(1, 0, turn * 0.22, 1, 0, 0);
-    layerCtx.scale(1 - Math.abs(turn) * 0.18, 1);
-    layerCtx.drawImage(glasses, -drawW / 2, -drawH * 0.46, drawW, drawH);
-    layerCtx.restore();
-    if (glint) {
-      layerCtx.globalCompositeOperation = "source-atop";
-      const shine = layerCtx.createLinearGradient(pad, pad, pad + drawW * 0.7, pad + drawH);
-      shine.addColorStop(0, "rgba(255,255,255,0)");
-      shine.addColorStop(0.42, "rgba(255,255,255,0.55)");
-      shine.addColorStop(1, "rgba(255,255,255,0)");
-      layerCtx.fillStyle = shine;
-      layerCtx.fillRect(pad, pad, drawW, drawH);
-      layerCtx.globalCompositeOperation = "source-over";
-    }
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
-    ctx.drawImage(layer, -drawW / 2 - pad, -drawH / 2 - pad);
-    ctx.restore();
+  function drawGlasses(matrix, width, height) {
+    if (!glasses || !fit || !matrix) return;
+    const ratio = fit.ratio;
+    const glassW = CANON_FACE * ratio * 0.94 * (state.scale / 100);
+    const glassH = glassW * (glasses.height / Math.max(glasses.width, 1));
+    const cy = CANON_EYE_Y - 0.42 - state.dy * 0.012;
+    const cz = 3.45;
+    const halfW = glassW / 2;
+    const halfH = glassH / 2;
+    const corners = [
+      [-halfW, cy + halfH, cz],
+      [halfW, cy + halfH, cz],
+      [halfW, cy - halfH, cz],
+      [-halfW, cy - halfH, cz],
+    ].map((corner) => projectCanonical(matrix, corner, width, height));
+    if (corners.some((corner) => !corner)) return;
+    drawTemples(matrix, width, height, glassW, cy, cz, ratio);
+    drawPerspective(ctx, glasses, corners);
   }
 
   function templeColor() {
@@ -522,28 +618,32 @@ export function mountTryOn(root, options) {
     return color;
   }
 
-  function drawTemples(pose, drawH, cheekA, cheekB) {
-    if (!cheekA || !cheekB) return;
+  function drawTemples(matrix, width, height, glassW, cy, cz, ratio) {
     const color = templeColor();
-    const reach = pose.drawW * 0.2;
-    const thick = Math.max(4, pose.drawW * 0.028);
+    const hingeX = glassW * 0.48;
+    const earX = 8.05 * ratio;
+    const yaw = Math.atan2(matrix[8], matrix[10]);
     const sides = [-1, 1];
-    sides.forEach((side) => {
-      const localX = side * pose.drawW * 0.47;
-      const localY = -drawH * 0.16;
-      const hx = pose.cx + Math.cos(pose.angle) * localX - Math.sin(pose.angle) * localY;
-      const hy = pose.cy + Math.sin(pose.angle) * localX + Math.cos(pose.angle) * localY;
-      const ear = Math.hypot(cheekA[0] - hx, cheekA[1] - hy) < Math.hypot(cheekB[0] - hx, cheekB[1] - hy) ? cheekA : cheekB;
-      const ex = ear[0] + (ear[0] - pose.cx) * 0.04;
-      const ey = ear[1] + drawH * 0.02;
+    const projected = sides.map((side) => {
+      if (yaw < -0.2 && side < 0) return null;
+      if (yaw > 0.2 && side > 0) return null;
+      const hinge = projectCanonical(matrix, [side * hingeX, cy - 0.05, cz - 0.35], width, height);
+      const ear = projectCanonical(matrix, [side * earX, -0.55, -5.4], width, height);
+      return hinge && ear ? { hinge, ear, span: dist(hinge, ear) } : null;
+    });
+    const frameA = projectCanonical(matrix, [-hingeX, cy, cz], width, height);
+    const frameB = projectCanonical(matrix, [hingeX, cy, cz], width, height);
+    const thick = Math.max(2.4, frameA && frameB ? dist(frameA, frameB) * 0.018 : 3);
+    projected.forEach((temple) => {
+      if (!temple || temple.span < 8) return;
       ctx.save();
       ctx.strokeStyle = color;
       ctx.lineWidth = thick;
       ctx.lineCap = "round";
-      ctx.globalAlpha = 0.92;
+      ctx.globalAlpha = 0.94;
       ctx.beginPath();
-      ctx.moveTo(hx, hy);
-      ctx.quadraticCurveTo((hx + ex) / 2, (hy + ey) / 2 - reach * 0.08, ex, ey);
+      ctx.moveTo(temple.hinge[0], temple.hinge[1]);
+      ctx.lineTo(temple.ear[0], temple.ear[1]);
       ctx.stroke();
       ctx.restore();
     });
