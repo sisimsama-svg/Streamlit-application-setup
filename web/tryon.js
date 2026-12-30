@@ -19,6 +19,7 @@ const LM = {
   eyeR: 33,
   eyeL: 263,
   nose: 1,
+  bridge: 168,
 };
 
 const GUIDES = {
@@ -161,7 +162,8 @@ export function mountTryOn(root, options) {
   let stableKey = "";
   let glasses = null;
   let lastTs = 0;
-  const state = { scale: 108, dy: 0 };
+  const state = { scale: 100, dy: 0 };
+  const temples = new Map();
 
   root.innerHTML = `
     <section class="wrap try-page">
@@ -192,7 +194,7 @@ export function mountTryOn(root, options) {
           <div class="price-row" id="try-price"></div>
           <p id="try-desc"></p>
           <label class="slider">${esc(t("frameSize"))}
-            <input id="scale" type="range" min="80" max="150" value="108">
+            <input id="scale" type="range" min="80" max="150" value="100">
           </label>
           <label class="slider">${esc(t("frameHeight"))}
             <input id="dy" type="range" min="-80" max="80" value="0">
@@ -251,9 +253,12 @@ export function mountTryOn(root, options) {
     film.querySelectorAll("button").forEach((button) => {
       button.classList.toggle("is-on", button.dataset.id === product.id);
     });
-    loadImage(product.image).then((image) => {
+    const wear = product.wear || String(product.image || "").replace(/\.png(?=$|\?)/, "_wear.png");
+    loadImage(wear).then((image) => {
       if (current()?.id === product.id) glasses = image;
-    }).catch(() => {
+    }).catch(() => loadImage(product.image).then((image) => {
+      if (current()?.id === product.id) glasses = image;
+    })).catch(() => {
       glasses = null;
     });
   }
@@ -398,7 +403,7 @@ export function mountTryOn(root, options) {
               smooth.x2 += (left[0] - smooth.x2) * blend;
               smooth.y2 += (left[1] - smooth.y2) * blend;
             }
-            drawGlasses(smooth);
+            drawGlasses(marks, width, height);
             const eyeDist = dist(right, left);
             const nose = point(marks, LM.nose, width, height);
             const mid = (right[0] + left[0]) / 2;
@@ -421,19 +426,127 @@ export function mountTryOn(root, options) {
     ctx.restore();
   }
 
-  function drawGlasses(eyes) {
+  function drawGlasses(marks, width, height) {
     if (!glasses) return;
-    const eyeDist = Math.hypot(eyes.x2 - eyes.x1, eyes.y2 - eyes.y1);
+    const eyeA = point(marks, LM.eyeR, width, height);
+    const eyeB = point(marks, LM.eyeL, width, height);
+    if (!eyeA || !eyeB) return;
+    const eyeDist = dist(eyeA, eyeB);
     if (eyeDist < 12) return;
-    const span = 0.74;
-    const drawW = (eyeDist / span) * (state.scale / 100);
-    const drawH = drawW * (glasses.height / glasses.width);
-    const angle = Math.atan2(eyes.y2 - eyes.y1, eyes.x2 - eyes.x1);
+    const cheekA = point(marks, LM.cheekL, width, height);
+    const cheekB = point(marks, LM.cheekR, width, height);
+    const nose = point(marks, LM.nose, width, height);
+    const bridge = point(marks, LM.bridge, width, height);
+    const face = cheekA && cheekB ? dist(cheekA, cheekB) : eyeDist * 2.35;
+    const drawW = face * 0.98 * (state.scale / 100);
+    const drawH = drawW * (glasses.height / Math.max(glasses.width, 1));
+    const angle = Math.atan2(eyeB[1] - eyeA[1], eyeB[0] - eyeA[0]);
+    const midX = (eyeA[0] + eyeB[0]) / 2;
+    const midY = (eyeA[1] + eyeB[1]) / 2;
+    const yaw = nose ? Math.max(-0.46, Math.min(0.46, (nose[0] - midX) / eyeDist)) : 0;
+    const cx = midX + yaw * eyeDist * 0.08;
+    const cy = midY + drawH * 0.16 + state.dy * 0.45;
+    if (!smooth.pose) smooth.pose = { cx, cy, angle, drawW, yaw };
+    else {
+      const pose = smooth.pose;
+      pose.cx += (cx - pose.cx) * 0.38;
+      pose.cy += (cy - pose.cy) * 0.38;
+      pose.angle += (angle - pose.angle) * 0.38;
+      pose.drawW += (drawW - pose.drawW) * 0.38;
+      pose.yaw += (yaw - pose.yaw) * 0.38;
+    }
+    const pose = smooth.pose;
+    const poseH = pose.drawW * (glasses.height / Math.max(glasses.width, 1));
+    drawTemples(pose, poseH, cheekA, cheekB);
     ctx.save();
-    ctx.translate((eyes.x1 + eyes.x2) / 2, (eyes.y1 + eyes.y2) / 2 + state.dy);
-    ctx.rotate(angle);
-    ctx.drawImage(glasses, -drawW / 2, -drawH * 0.48, drawW, drawH);
+    ctx.globalAlpha = 0.24;
+    ctx.filter = "blur(5px)";
+    drawFrame(pose.cx, pose.cy + poseH * 0.045, pose.drawW, poseH, pose.angle, pose.yaw, false);
     ctx.restore();
+    drawFrame(pose.cx, pose.cy, pose.drawW, poseH, pose.angle, pose.yaw, true);
+  }
+
+  const layer = document.createElement("canvas");
+  const layerCtx = layer.getContext("2d");
+
+  function drawFrame(cx, cy, drawW, drawH, angle, yaw, glint) {
+    const pad = 8;
+    layer.width = Math.max(1, Math.ceil(drawW + pad * 2));
+    layer.height = Math.max(1, Math.ceil(drawH + pad * 2));
+    layerCtx.setTransform(1, 0, 0, 1, 0, 0);
+    layerCtx.clearRect(0, 0, layer.width, layer.height);
+    const turn = Math.max(-0.42, Math.min(0.42, yaw));
+    layerCtx.save();
+    layerCtx.translate(pad + drawW / 2, pad + drawH / 2);
+    layerCtx.transform(1, 0, turn * 0.22, 1, 0, 0);
+    layerCtx.scale(1 - Math.abs(turn) * 0.18, 1);
+    layerCtx.drawImage(glasses, -drawW / 2, -drawH * 0.46, drawW, drawH);
+    layerCtx.restore();
+    if (glint) {
+      layerCtx.globalCompositeOperation = "source-atop";
+      const shine = layerCtx.createLinearGradient(pad, pad, pad + drawW * 0.7, pad + drawH);
+      shine.addColorStop(0, "rgba(255,255,255,0)");
+      shine.addColorStop(0.42, "rgba(255,255,255,0.55)");
+      shine.addColorStop(1, "rgba(255,255,255,0)");
+      layerCtx.fillStyle = shine;
+      layerCtx.fillRect(pad, pad, drawW, drawH);
+      layerCtx.globalCompositeOperation = "source-over";
+    }
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.drawImage(layer, -drawW / 2 - pad, -drawH / 2 - pad);
+    ctx.restore();
+  }
+
+  function templeColor() {
+    const key = glasses.src;
+    if (temples.has(key)) return temples.get(key);
+    const sample = document.createElement("canvas");
+    sample.width = glasses.width;
+    sample.height = glasses.height;
+    const paint = sample.getContext("2d");
+    paint.drawImage(glasses, 0, 0);
+    const pixels = paint.getImageData(0, 0, sample.width, sample.height).data;
+    let color = "rgb(24, 24, 24)";
+    let darkest = 999;
+    for (let i = 0; i < pixels.length; i += 16) {
+      if (pixels[i + 3] < 180) continue;
+      const lum = pixels[i] + pixels[i + 1] + pixels[i + 2];
+      if (lum < darkest) {
+        darkest = lum;
+        color = `rgb(${pixels[i]}, ${pixels[i + 1]}, ${pixels[i + 2]})`;
+      }
+    }
+    temples.set(key, color);
+    return color;
+  }
+
+  function drawTemples(pose, drawH, cheekA, cheekB) {
+    if (!cheekA || !cheekB) return;
+    const color = templeColor();
+    const reach = pose.drawW * 0.2;
+    const thick = Math.max(4, pose.drawW * 0.028);
+    const sides = [-1, 1];
+    sides.forEach((side) => {
+      const localX = side * pose.drawW * 0.47;
+      const localY = -drawH * 0.16;
+      const hx = pose.cx + Math.cos(pose.angle) * localX - Math.sin(pose.angle) * localY;
+      const hy = pose.cy + Math.sin(pose.angle) * localX + Math.cos(pose.angle) * localY;
+      const ear = Math.hypot(cheekA[0] - hx, cheekA[1] - hy) < Math.hypot(cheekB[0] - hx, cheekB[1] - hy) ? cheekA : cheekB;
+      const ex = ear[0] + (ear[0] - pose.cx) * 0.04;
+      const ey = ear[1] + drawH * 0.02;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = thick;
+      ctx.lineCap = "round";
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.quadraticCurveTo((hx + ex) / 2, (hy + ey) / 2 - reach * 0.08, ex, ey);
+      ctx.stroke();
+      ctx.restore();
+    });
   }
 
   function rememberShape(key) {

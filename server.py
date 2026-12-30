@@ -168,6 +168,7 @@ def _public_products() -> list[dict]:
         if str(item.get("store_id") or "moslem") != "moslem":
             continue
         asset = Path(str(item.get("asset") or "")).name
+        wear = Path(str(item.get("wear") or "")).name
         items.append(
             {
                 "id": item["id"],
@@ -186,6 +187,7 @@ def _public_products() -> list[dict]:
                 "face_shapes": list(item.get("face_shapes") or []),
                 "badge": item.get("badge") or "",
                 "image": f"/media/glasses/{asset}",
+                "wear": f"/media/glasses/{wear}" if wear else "",
             }
         )
     return items

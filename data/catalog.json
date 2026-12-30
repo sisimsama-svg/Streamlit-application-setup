@@ -22,7 +22,8 @@
         "قلب"
       ],
       "asset": "aviator_silver.png",
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "aviator_silver_wear.png"
     },
     {
       "id": "cateye-rose",
@@ -43,7 +44,8 @@
         "بيضاوي"
       ],
       "asset": "cateye_rose.png",
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "cateye_rose_wear.png"
     },
     {
       "id": "sport-navy",
@@ -64,7 +66,8 @@
         "مستطيل"
       ],
       "asset": "sport_navy.png",
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "sport_navy_wear.png"
     },
     {
       "id": "square-tortoise",
@@ -84,7 +87,8 @@
         "دائري"
       ],
       "asset": "square_tortoise.png",
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "square_tortoise_wear.png"
     },
     {
       "id": "oval-green",
@@ -106,7 +110,8 @@
         "قلب"
       ],
       "asset": "oval_green.png",
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "oval_green_wear.png"
     },
     {
       "id": "clear-blue",
@@ -126,7 +131,8 @@
       "face_shapes": [
         "بيضاوي"
       ],
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "clear_blue_wear.png"
     },
     {
       "id": "browline-brown",
@@ -147,7 +153,8 @@
         "دائري",
         "بيضاوي"
       ],
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "browline_brown_wear.png"
     },
     {
       "id": "wayfarer-black",
@@ -167,7 +174,8 @@
       "face_shapes": [
         "دائري"
       ],
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "wayfarer_black_wear.png"
     },
     {
       "id": "kids-round-blue",
@@ -189,7 +197,8 @@
         "مستطيل",
         "قلب"
       ],
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "kids_round_blue_wear.png"
     },
     {
       "id": "kids-flex-pink",
@@ -211,7 +220,8 @@
         "مستطيل",
         "قلب"
       ],
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "kids_flex_pink_wear.png"
     },
     {
       "id": "cateye-sun",
@@ -232,7 +242,8 @@
         "دائري",
         "بيضاوي"
       ],
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "cateye_sun_wear.png"
     },
     {
       "id": "round-sun-gold",
@@ -254,7 +265,8 @@
         "مستطيل",
         "قلب"
       ],
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "round_sun_gold_wear.png"
     },
     {
       "id": "kids-sun-red",
@@ -276,7 +288,8 @@
         "مستطيل",
         "قلب"
       ],
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "kids_sun_red_wear.png"
     },
     {
       "id": "kids-sport-yellow",
@@ -297,7 +310,8 @@
         "بيضاوي",
         "مستطيل"
       ],
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "kids_sport_yellow_wear.png"
     },
     {
       "id": "persol-black",
@@ -317,7 +331,8 @@
         "دائري"
       ],
       "asset": "persol_black.png",
-      "store_id": "moslem"
+      "store_id": "moslem",
+      "wear": "persol_black_wear.png"
     }
   ]
 }

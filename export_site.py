@@ -19,6 +19,9 @@ def main() -> None:
     for item in data["products"]:
         name = str(item.get("image") or "").rsplit("/", 1)[-1]
         item["image"] = f"glasses/{name}"
+        wear = str(item.get("wear") or "").rsplit("/", 1)[-1]
+        if wear:
+            item["wear"] = f"glasses/{wear}"
     (WEB / "bootstrap.json").write_text(
         json.dumps(data, ensure_ascii=False),
         encoding="utf-8",
