@@ -127,9 +127,13 @@ async function fileData() {
   });
 }
 
+function siteFile(name) {
+  return new URL(name, location.href).href;
+}
+
 function toView(item) {
   const asset = String(item.asset || item.image || "").split("/").pop();
-  const image = item.preview || (asset ? `/glasses/${asset}` : "");
+  const image = item.preview || (asset ? siteFile(`glasses/${asset}`) : "");
   return {
     id: item.id,
     name: item.name || "",
@@ -221,7 +225,7 @@ async function openDesk() {
 
 async function openStatic() {
   staticMode = true;
-  const response = await fetch("/bootstrap.json", { cache: "no-store" });
+  const response = await fetch(siteFile("bootstrap.json"), { cache: "no-store" });
   if (!response.ok) throw new Error("تعذر تحميل التشكيلة.");
   const data = await response.json();
   staticProducts = recall(data.products || []);
