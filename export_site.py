@@ -30,9 +30,7 @@ def main() -> None:
     if index.is_file():
         shutil.copy2(index, WEB / "404.html")
     (WEB / ".nojekyll").write_text("", encoding="ascii")
-    cname = WEB / "CNAME"
-    if cname.exists():
-        cname.unlink()
+    (WEB / "CNAME").write_text("muslimoptics.com\n", encoding="ascii")
 
 
 if __name__ == "__main__":
