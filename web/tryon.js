@@ -1,6 +1,7 @@
-import { listJoin, productName, productText, shapeAdvice, t, term } from "./locale.js?v=rigid4";
+import { listJoin, productName, productText, shapeAdvice, t, term } from "./locale.js?v=rigid6";
 
 const THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js";
+const FACE_OBJ = "canonical_face.obj";
 const MODEL =
   "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.17/wasm";
@@ -194,22 +195,12 @@ function glassesAnchor(image) {
 }
 
 function calibrateFit(matrix, width, height, eyeX, eyeY, eyeDist, face, anchor, aspect) {
-  const cz = 4.15;
+  const cz = 4.55;
   let cx = 0;
-  let cy = 2.52;
-  for (let i = 0; i < 10; i += 1) {
-    const projected = projectCanonical(matrix, [cx, cy, cz], width, height);
-    const raised = projectCanonical(matrix, [cx, cy + 0.25, cz], width, height);
-    const shifted = projectCanonical(matrix, [cx + 0.25, cy, cz], width, height);
-    if (!projected || !raised || !shifted) break;
-    const slopeY = (raised[1] - projected[1]) / 0.25;
-    const slopeX = (shifted[0] - projected[0]) / 0.25;
-    if (Math.abs(slopeY) > 0.01) cy += (eyeY - projected[1]) / slopeY;
-    if (Math.abs(slopeX) > 0.01) cx += (eyeX - projected[0]) / slopeX;
-  }
+  let cy = CANON_EYE_Y;
   const unit = projectedSpan(matrix, 1, cy, cz, width, height);
-  const targetPx = face * 1.02;
-  const glassW = unit > 1 ? targetPx / unit : CANON_FACE * 0.86;
+  const targetPx = face * 1.08;
+  const glassW = unit > 1 ? targetPx / unit : CANON_FACE * 0.9;
   const glassH = glassW * aspect;
   cx -= anchor.dx * glassW;
   cy += anchor.dy * glassH;
@@ -452,8 +443,12 @@ export function mountTryOn(root, options) {
   let camera3d = null;
   let faceGroup = null;
   let glassesMesh = null;
+  let frameSlices = [];
+  let frameShadow = null;
   let templeLeft = null;
   let templeRight = null;
+  let faceOccluder = null;
+  let skullOccluder = null;
   const video = document.createElement("video");
   video.playsInline = true;
   video.muted = true;
@@ -613,6 +608,7 @@ export function mountTryOn(root, options) {
     turnHint.textContent = t("fitFace");
     try {
       await ensureThree();
+      await ensureOccluder();
     } catch {
       renderer = null;
     }
@@ -644,32 +640,138 @@ export function mountTryOn(root, options) {
     renderer.setClearColor(0x000000, 0);
     scene3d = new THREE.Scene();
     camera3d = new THREE.PerspectiveCamera(63, 1, 1, 10000);
+    scene3d.add(new THREE.AmbientLight(0xffffff, 0.92));
+    const key = new THREE.DirectionalLight(0xffffff, 0.55);
+    key.position.set(0.4, 1.2, 2.4);
+    scene3d.add(key);
     faceGroup = new THREE.Group();
     faceGroup.matrixAutoUpdate = false;
     scene3d.add(faceGroup);
-    const templeMaterial = new THREE.MeshBasicMaterial({ color: 0x1a1a1a });
-    templeLeft = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), templeMaterial);
-    templeRight = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), templeMaterial.clone());
+    const templeMaterial = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.42, metalness: 0.08 });
+    templeLeft = new THREE.Mesh(new THREE.BufferGeometry(), templeMaterial);
+    templeRight = new THREE.Mesh(new THREE.BufferGeometry(), templeMaterial.clone());
     faceGroup.add(templeLeft, templeRight);
     if (glasses) setGlassesTexture(glasses);
   }
 
-  function setGlassesTexture(image) {
-    if (!THREE || !faceGroup || !image) return;
-    if (glassesMesh) {
-      faceGroup.remove(glassesMesh);
-      glassesMesh.geometry.dispose();
-      glassesMesh.material.map?.dispose();
-      glassesMesh.material.dispose();
+  async function ensureOccluder() {
+    if (!THREE || !faceGroup || faceOccluder) return;
+    const material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, side: THREE.DoubleSide });
+    try {
+      const text = await fetch(FACE_OBJ).then((response) => {
+        if (!response.ok) throw new Error("face");
+        return response.text();
+      });
+      const positions = [];
+      const indices = [];
+      text.split(/\n/).forEach((line) => {
+        if (line.startsWith("v ")) {
+          const parts = line.trim().split(/\s+/);
+          positions.push(Number(parts[1]), Number(parts[2]), Number(parts[3]));
+        } else if (line.startsWith("f ")) {
+          const ids = line.trim().split(/\s+/).slice(1).map((part) => Number(part.split("/")[0]) - 1);
+          for (let i = 1; i < ids.length - 1; i += 1) indices.push(ids[0], ids[i], ids[i + 1]);
+        }
+      });
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      faceOccluder = new THREE.Mesh(geometry, material);
+    } catch {
+      faceOccluder = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), material);
+      faceOccluder.scale.set(7.7, 9.6, 8.4);
+      faceOccluder.position.set(0, 0.3, -1.4);
     }
+    faceOccluder.renderOrder = -1;
+    faceGroup.add(faceOccluder);
+    if (!skullOccluder) {
+      skullOccluder = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24), material);
+      skullOccluder.scale.set(7.2, 8.9, 6.5);
+      skullOccluder.position.set(0, 0.35, -4.9);
+      skullOccluder.renderOrder = -1;
+      faceGroup.add(skullOccluder);
+    }
+  }
+
+  function bendFrame(mesh, glassW) {
+    const pos = mesh.geometry.attributes.position;
+    const curve = 0.02 * glassW * glassW;
+    for (let i = 0; i < pos.count; i += 1) {
+      const x = pos.getX(i);
+      pos.setZ(i, -curve * x * x);
+    }
+    pos.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+  }
+
+  function disposeMesh(mesh) {
+    if (!mesh) return;
+    faceGroup.remove(mesh);
+    mesh.geometry.dispose();
+    mesh.material.map?.dispose();
+    mesh.material.dispose();
+  }
+
+  function frameTexture(image) {
     const texture = new THREE.Texture(image);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.needsUpdate = true;
+    return texture;
+  }
+
+  function setGlassesTexture(image) {
+    if (!THREE || !faceGroup || !image) return;
+    disposeMesh(glassesMesh);
+    disposeMesh(frameShadow);
+    frameSlices.forEach(disposeMesh);
+    glassesMesh = null;
+    frameShadow = null;
+    frameSlices = [];
     glassesMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, side: THREE.DoubleSide }),
+      new THREE.PlaneGeometry(1, 1, 32, 12),
+      new THREE.MeshBasicMaterial({
+        map: frameTexture(image),
+        transparent: true,
+        alphaTest: 0.06,
+        depthTest: false,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
     );
-    faceGroup.add(glassesMesh);
+    glassesMesh.renderOrder = 3;
+    frameShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1, 16, 8),
+      new THREE.MeshBasicMaterial({
+        map: frameTexture(image),
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.28,
+        alphaTest: 0.08,
+        depthTest: false,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    frameShadow.renderOrder = 1;
+    for (let i = 0; i < 5; i += 1) {
+      const shade = 0.42 + i * 0.08;
+      const slice = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1, 24, 8),
+        new THREE.MeshBasicMaterial({
+          map: frameTexture(image),
+          color: new THREE.Color(shade, shade, shade),
+          transparent: true,
+          alphaTest: 0.08,
+          depthTest: false,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      slice.renderOrder = 2;
+      frameSlices.push(slice);
+    }
+    faceGroup.add(frameShadow, ...frameSlices, glassesMesh);
   }
 
   function clearGlasses() {
@@ -686,18 +788,50 @@ export function mountTryOn(root, options) {
     const glassH = glassW * (glasses.height / Math.max(glasses.width, 1));
     const cy = fit.cy - state.dy * 0.012;
     const cz = fit.cz;
+    const cx = fit.cx || 0;
+    bendFrame(glassesMesh, glassW);
     glassesMesh.scale.set(glassW, glassH, 1);
-    glassesMesh.position.set(fit.cx || 0, cy, cz);
+    glassesMesh.position.set(cx, cy, cz);
     glassesMesh.visible = true;
-    const yaw = Math.atan2(matrix[8], matrix[10]);
+    if (frameShadow) {
+      bendFrame(frameShadow, glassW);
+      frameShadow.scale.set(glassW * 1.01, glassH * 1.02, 1);
+      frameShadow.position.set(cx, cy - 0.18, cz - 0.62);
+      frameShadow.visible = true;
+    }
+    frameSlices.forEach((slice, index) => {
+      bendFrame(slice, glassW);
+      slice.scale.set(glassW * 0.992, glassH * 0.992, 1);
+      slice.position.set(cx, cy, cz - 0.07 * (index + 1));
+      slice.visible = true;
+    });
+    const ratio = fit.ratio || 1;
+    if (faceOccluder) {
+      if (faceOccluder.geometry.type === "SphereGeometry") faceOccluder.scale.set(7.7 * ratio, 9.6 * ratio, 8.4 * ratio);
+      else faceOccluder.scale.setScalar(ratio * 1.02);
+    }
+    if (skullOccluder) {
+      skullOccluder.scale.set(7.2 * ratio, 8.9 * ratio, 6.5 * ratio);
+      skullOccluder.position.set(0, 0.35 * ratio, -4.9 * ratio);
+    }
     const placeTemple = (mesh, side) => {
-      const hidden = (yaw < -0.18 && side < 0) || (yaw > 0.18 && side > 0);
-      mesh.visible = !hidden;
-      if (hidden) return;
-      const length = 5.4;
-      mesh.scale.set(0.16, 0.16, length);
-      mesh.position.set((fit.cx || 0) + side * glassW * 0.48, cy - 0.05, cz - length / 2);
+      const hingeX = cx + side * glassW * 0.492;
+      const hingeY = cy + glassH * 0.14;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(hingeX, hingeY, cz - 0.04),
+        new THREE.Vector3(side * 8.7 * ratio, 1.35 * ratio, 3.25),
+        new THREE.Vector3(side * 9.5 * ratio, 0.95 * ratio, 1.15),
+        new THREE.Vector3(side * 9.45 * ratio, 0.62 * ratio, -1.6),
+      ]);
+      mesh.geometry.dispose();
+      mesh.geometry = new THREE.TubeGeometry(curve, 40, 0.165, 10, false);
+      mesh.position.set(0, 0, 0);
+      mesh.scale.set(1, 1, 1);
+      mesh.visible = true;
+      mesh.renderOrder = 4;
       mesh.material.color.set(templeColor());
+      mesh.material.roughness = 0.38;
+      mesh.material.metalness = 0.12;
     };
     placeTemple(templeLeft, -1);
     placeTemple(templeRight, 1);
@@ -876,12 +1010,37 @@ export function mountTryOn(root, options) {
     const eyeDist = dist(eyeA, eyeB);
     if (eyeDist < 12) return;
     const scale = fit.eye ? eyeDist / fit.eye : 1;
-    const drawW = fit.face * 1.02 * scale * (state.scale / 100);
+    const drawW = fit.face * 1.08 * scale * (state.scale / 100);
     const drawH = drawW * (glasses.height / Math.max(glasses.width, 1));
     const angle = Math.atan2(eyeB[1] - eyeA[1], eyeB[0] - eyeA[0]);
     const cx = (eyeA[0] + eyeB[0]) / 2;
     const cy = (eyeA[1] + eyeB[1]) / 2 + drawH * 0.08 + state.dy * 0.45;
+    const cheekL = point(marks, LM.cheekL, width, height);
+    const cheekR = point(marks, LM.cheekR, width, height);
+    const color = templeColor();
+    const thick = Math.max(3.2, drawW * 0.018);
+    const reach = (cheek, side) => {
+      if (!cheek) return null;
+      return [cheek[0] + side * drawW * 0.04, cheek[1] + drawH * 0.12];
+    };
+    const leftEar = reach(cheekL, -1);
+    const rightEar = reach(cheekR, 1);
     ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = thick;
+    ctx.lineCap = "round";
+    if (leftEar) {
+      ctx.beginPath();
+      ctx.moveTo(cx - Math.cos(angle) * drawW * 0.48, cy - Math.sin(angle) * drawW * 0.48 - drawH * 0.12);
+      ctx.lineTo(leftEar[0], leftEar[1]);
+      ctx.stroke();
+    }
+    if (rightEar) {
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(angle) * drawW * 0.48, cy + Math.sin(angle) * drawW * 0.48 - drawH * 0.12);
+      ctx.lineTo(rightEar[0], rightEar[1]);
+      ctx.stroke();
+    }
     ctx.translate(cx, cy);
     ctx.rotate(angle);
     ctx.drawImage(glasses, -drawW / 2, -drawH * 0.48, drawW, drawH);
