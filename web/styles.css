@@ -577,6 +577,15 @@ textarea { min-height: 96px; padding: 12px; resize: vertical; }
   color: #fff;
 }
 .stage canvas { width: 100%; height: auto; display: block; background: #0e0e0e; }
+.stage canvas.glasses-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: auto;
+  background: transparent;
+  pointer-events: none;
+}
 .stage-placeholder {
   min-height: 460px;
   display: grid;

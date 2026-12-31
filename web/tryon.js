@@ -1,5 +1,6 @@
-import { listJoin, productName, productText, shapeAdvice, t, term } from "./locale.js?v=rigid2";
+import { listJoin, productName, productText, shapeAdvice, t, term } from "./locale.js?v=rigid4";
 
+const THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js";
 const MODEL =
   "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.17/wasm";
@@ -121,6 +122,98 @@ function projectPoint(point, width, height) {
 
 function projectCanonical(matrix, point, width, height) {
   return projectPoint(applyMatrix(matrix, point[0], point[1], point[2]), width, height);
+}
+
+function projectedSpan(matrix, glassW, cy, cz, width, height) {
+  const left = projectCanonical(matrix, [-glassW / 2, cy, cz], width, height);
+  const right = projectCanonical(matrix, [glassW / 2, cy, cz], width, height);
+  if (!left || !right) return 0;
+  return dist(left, right);
+}
+
+function glassesAnchor(image) {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const paint = canvas.getContext("2d", { willReadFrequently: true });
+  paint.drawImage(image, 0, 0);
+  const pixels = paint.getImageData(0, 0, canvas.width, canvas.height).data;
+  const alphaAt = (x, y) => pixels[(y * canvas.width + x) * 4 + 3];
+  const lensCenter = (x0, x1) => {
+    const gaps = [];
+    for (let y = Math.round(canvas.height * 0.38); y <= Math.round(canvas.height * 0.62); y += 2) {
+      let start = -1;
+      for (let x = x0; x < x1; x += 1) {
+        const open = alphaAt(x, y) < 28;
+        if (open && start < 0) start = x;
+        if ((!open || x === x1 - 1) && start >= 0) {
+          const end = open ? x : x - 1;
+          if (start > x0 + 2 && end < x1 - 3 && end - start > (x1 - x0) * 0.28) gaps.push([(start + end) / 2, y, end - start]);
+          start = -1;
+        }
+      }
+    }
+    if (gaps.length) {
+      gaps.sort((a, b) => b[2] - a[2]);
+      const best = gaps.slice(0, 12);
+      const cx = best.reduce((sum, gap) => sum + gap[0], 0) / best.length;
+      const x = Math.max(x0, Math.min(x1 - 1, Math.round(cx)));
+      let top = -1;
+      let bottom = -1;
+      for (let y = 0; y < canvas.height; y += 1) {
+        if (alphaAt(x, y) < 28) continue;
+        if (top < 0) top = y;
+        bottom = y;
+      }
+      const cy = top >= 0 && bottom > top ? (top + bottom) / 2 : best.reduce((sum, gap) => sum + gap[1], 0) / best.length;
+      return [cx, cy];
+    }
+    let sx = 0;
+    let sy = 0;
+    let count = 0;
+    for (let y = 0; y < canvas.height; y += 2) {
+      for (let x = x0; x < x1; x += 2) {
+        if (alphaAt(x, y) < 80) continue;
+        sx += x;
+        sy += y;
+        count += 1;
+      }
+    }
+    if (!count) return [(x0 + x1) / 2, canvas.height / 2];
+    return [sx / count, sy / count];
+  };
+  const left = lensCenter(0, Math.floor(canvas.width / 2));
+  const right = lensCenter(Math.floor(canvas.width / 2), canvas.width);
+  const midX = (left[0] + right[0]) / 2;
+  const midY = (left[1] + right[1]) / 2;
+  return {
+    dx: (midX - canvas.width / 2) / canvas.width,
+    dy: (midY - canvas.height / 2) / canvas.height,
+    span: Math.max(0.28, Math.abs(right[0] - left[0]) / canvas.width),
+  };
+}
+
+function calibrateFit(matrix, width, height, eyeX, eyeY, eyeDist, face, anchor, aspect) {
+  const cz = 4.15;
+  let cx = 0;
+  let cy = 2.52;
+  for (let i = 0; i < 10; i += 1) {
+    const projected = projectCanonical(matrix, [cx, cy, cz], width, height);
+    const raised = projectCanonical(matrix, [cx, cy + 0.25, cz], width, height);
+    const shifted = projectCanonical(matrix, [cx + 0.25, cy, cz], width, height);
+    if (!projected || !raised || !shifted) break;
+    const slopeY = (raised[1] - projected[1]) / 0.25;
+    const slopeX = (shifted[0] - projected[0]) / 0.25;
+    if (Math.abs(slopeY) > 0.01) cy += (eyeY - projected[1]) / slopeY;
+    if (Math.abs(slopeX) > 0.01) cx += (eyeX - projected[0]) / slopeX;
+  }
+  const unit = projectedSpan(matrix, 1, cy, cz, width, height);
+  const targetPx = face * 1.02;
+  const glassW = unit > 1 ? targetPx / unit : CANON_FACE * 0.86;
+  const glassH = glassW * aspect;
+  cx -= anchor.dx * glassW;
+  cy += anchor.dy * glassH;
+  return { cx, cy, cz, glassW };
 }
 
 function blendMatrix(prev, next, amount) {
@@ -299,6 +392,7 @@ export function mountTryOn(root, options) {
   let poseMatrix = null;
   const state = { scale: 100, dy: 0 };
   const temples = new Map();
+  const anchors = new Map();
 
   root.innerHTML = `
     <section class="wrap try-page">
@@ -314,6 +408,7 @@ export function mountTryOn(root, options) {
               </div>
             </div>
             <canvas id="stage-canvas" hidden></canvas>
+            <canvas id="glasses-canvas" class="glasses-layer" hidden></canvas>
             <p class="hint" id="turn-hint" hidden>${esc(t("fitFace"))}</p>
             <div class="stage-bar" id="stage-bar" hidden>
               <button type="button" id="shot">${esc(t("capture"))}</button>
@@ -350,6 +445,15 @@ export function mountTryOn(root, options) {
   const empty = root.querySelector("#stage-empty");
   const canvas = root.querySelector("#stage-canvas");
   const ctx = canvas.getContext("2d");
+  const glassesCanvas = root.querySelector("#glasses-canvas");
+  let THREE = null;
+  let renderer = null;
+  let scene3d = null;
+  let camera3d = null;
+  let faceGroup = null;
+  let glassesMesh = null;
+  let templeLeft = null;
+  let templeRight = null;
   const video = document.createElement("video");
   video.playsInline = true;
   video.muted = true;
@@ -390,9 +494,15 @@ export function mountTryOn(root, options) {
     });
     const wear = product.wear || String(product.image || "").replace(/\.png(?=$|\?)/, "_wear.png");
     loadImage(wear).then((image) => {
-      if (current()?.id === product.id) glasses = image;
+      if (current()?.id === product.id) {
+        glasses = image;
+        setGlassesTexture(image);
+      }
     }).catch(() => loadImage(product.image).then((image) => {
-      if (current()?.id === product.id) glasses = image;
+      if (current()?.id === product.id) {
+        glasses = image;
+        setGlassesTexture(image);
+      }
     })).catch(() => {
       glasses = null;
     });
@@ -462,6 +572,8 @@ export function mountTryOn(root, options) {
     fitStarted = 0;
     poseMatrix = null;
     canvas.hidden = true;
+    glassesCanvas.hidden = true;
+    clearGlasses();
     root.querySelector("#stage-bar").hidden = true;
     turnHint.hidden = true;
     empty.hidden = false;
@@ -494,10 +606,16 @@ export function mountTryOn(root, options) {
     video.srcObject = stream;
     await video.play();
     canvas.hidden = false;
+    glassesCanvas.hidden = false;
     empty.hidden = true;
     root.querySelector("#stage-bar").hidden = false;
     turnHint.hidden = false;
     turnHint.textContent = t("fitFace");
+    try {
+      await ensureThree();
+    } catch {
+      renderer = null;
+    }
     if (!tracker) {
       try {
         tracker = await landmarker();
@@ -517,6 +635,83 @@ export function mountTryOn(root, options) {
       raf = requestAnimationFrame(loop);
     };
     loop();
+  }
+
+  async function ensureThree() {
+    if (!THREE) THREE = await import(THREE_URL);
+    if (renderer) return;
+    renderer = new THREE.WebGLRenderer({ canvas: glassesCanvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+    renderer.setClearColor(0x000000, 0);
+    scene3d = new THREE.Scene();
+    camera3d = new THREE.PerspectiveCamera(63, 1, 1, 10000);
+    faceGroup = new THREE.Group();
+    faceGroup.matrixAutoUpdate = false;
+    scene3d.add(faceGroup);
+    const templeMaterial = new THREE.MeshBasicMaterial({ color: 0x1a1a1a });
+    templeLeft = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), templeMaterial);
+    templeRight = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), templeMaterial.clone());
+    faceGroup.add(templeLeft, templeRight);
+    if (glasses) setGlassesTexture(glasses);
+  }
+
+  function setGlassesTexture(image) {
+    if (!THREE || !faceGroup || !image) return;
+    if (glassesMesh) {
+      faceGroup.remove(glassesMesh);
+      glassesMesh.geometry.dispose();
+      glassesMesh.material.map?.dispose();
+      glassesMesh.material.dispose();
+    }
+    const texture = new THREE.Texture(image);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    glassesMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, side: THREE.DoubleSide }),
+    );
+    faceGroup.add(glassesMesh);
+  }
+
+  function clearGlasses() {
+    if (!renderer) return;
+    renderer.clear();
+  }
+
+  function renderRigidGlasses(matrix, width, height) {
+    if (!renderer || !glassesMesh || !fit || !fit.glassW || !matrix) {
+      clearGlasses();
+      return;
+    }
+    const glassW = fit.glassW * (state.scale / 100);
+    const glassH = glassW * (glasses.height / Math.max(glasses.width, 1));
+    const cy = fit.cy - state.dy * 0.012;
+    const cz = fit.cz;
+    glassesMesh.scale.set(glassW, glassH, 1);
+    glassesMesh.position.set(fit.cx || 0, cy, cz);
+    glassesMesh.visible = true;
+    const yaw = Math.atan2(matrix[8], matrix[10]);
+    const placeTemple = (mesh, side) => {
+      const hidden = (yaw < -0.18 && side < 0) || (yaw > 0.18 && side > 0);
+      mesh.visible = !hidden;
+      if (hidden) return;
+      const length = 5.4;
+      mesh.scale.set(0.16, 0.16, length);
+      mesh.position.set((fit.cx || 0) + side * glassW * 0.48, cy - 0.05, cz - length / 2);
+      mesh.material.color.set(templeColor());
+    };
+    placeTemple(templeLeft, -1);
+    placeTemple(templeRight, 1);
+    faceGroup.matrix.fromArray(matrix);
+    faceGroup.matrixWorldNeedsUpdate = true;
+    if (glassesCanvas.width !== width || glassesCanvas.height !== height) {
+      glassesCanvas.width = width;
+      glassesCanvas.height = height;
+    }
+    renderer.setSize(width, height, false);
+    camera3d.aspect = width / Math.max(height, 1);
+    camera3d.updateProjectionMatrix();
+    glassesCanvas.style.transform = facing === "user" ? "scaleX(-1)" : "none";
+    renderer.render(scene3d, camera3d);
   }
 
   function draw() {
@@ -558,15 +753,18 @@ export function mountTryOn(root, options) {
             if (!fit) {
               const cheekA = point(marks, LM.cheekL, width, height);
               const cheekB = point(marks, LM.cheekR, width, height);
+              clearGlasses();
               turnHint.hidden = false;
-              turnHint.textContent = t("fitFace");
+              const progress = Math.min(1, Math.max(fitCount / 36, fitStarted ? (performance.now() - fitStarted) / 1400 : 0));
+              turnHint.textContent = `${t("fitFace")} ${Math.round(progress * 100)}%`;
+              drawFaceMeasure(marks, width, height, progress);
               if (!fitStarted) fitStarted = performance.now();
               if (!turned && cheekA && cheekB) {
                 const face = dist(cheekA, cheekB);
                 let ratio = 1;
                 if (poseMatrix) {
-                  const sideA = projectCanonical(poseMatrix, [-7.743095, 2.364999, -2.005167], width, height);
-                  const sideB = projectCanonical(poseMatrix, [7.743095, 2.364999, -2.005167], width, height);
+                  const sideA = projectCanonical(poseMatrix, [-7.664182, 0.673132, -2.435867], width, height);
+                  const sideB = projectCanonical(poseMatrix, [7.664182, 0.673132, -2.435867], width, height);
                   const seen = sideA && sideB ? dist(sideA, sideB) : 0;
                   if (seen > 8) ratio = face / seen;
                 }
@@ -575,15 +773,31 @@ export function mountTryOn(root, options) {
                   fitEyes += eyeDist;
                   fitRatio += ratio;
                   fitCount += 1;
-                  if (fitCount >= 36 && performance.now() - fitStarted > 1400) {
-                    fit = { ratio: fitRatio / fitCount, face: fitFace / fitCount, eye: fitEyes / fitCount };
+                  if (fitCount >= 36 && performance.now() - fitStarted > 1400 && poseMatrix) {
+                    const facePx = fitFace / fitCount;
+                    const eyePx = fitEyes / fitCount;
+                    const anchor = glasses ? glassesAnchorCached(glasses) : { dx: 0, dy: 0, span: 0.5 };
+                    const aspect = glasses ? glasses.height / Math.max(glasses.width, 1) : 0.34;
+                    const calibrated = calibrateFit(poseMatrix, width, height, midX, midY, eyePx, facePx, anchor, aspect);
+                    fit = {
+                      ratio: fitRatio / fitCount,
+                      face: facePx,
+                      eye: eyePx,
+                      glassW: calibrated.glassW,
+                      cx: calibrated.cx,
+                      cy: calibrated.cy,
+                      cz: calibrated.cz,
+                    };
                   }
                 }
               }
             } else {
               turnHint.hidden = true;
-              if (poseMatrix) drawGlasses(poseMatrix, width, height);
-              else drawFlatGlasses(marks, width, height);
+              if (poseMatrix && renderer) renderRigidGlasses(poseMatrix, width, height);
+              else {
+                clearGlasses();
+                drawRigidGlasses(marks, width, height);
+              }
             }
             const key = shapeFrom(marks, width, height);
             if (key) rememberShape(key);
@@ -598,6 +812,7 @@ export function mountTryOn(root, options) {
             fitRatio = 0;
             fitEyes = 0;
             fitStarted = 0;
+            clearGlasses();
             turnHint.hidden = false;
             turnHint.textContent = t("fitFace");
           }
@@ -609,6 +824,43 @@ export function mountTryOn(root, options) {
     ctx.restore();
   }
 
+  function glassesAnchorCached(image) {
+    const key = image.src;
+    if (!anchors.has(key)) anchors.set(key, glassesAnchor(image));
+    return anchors.get(key);
+  }
+
+  function drawFaceMeasure(marks, width, height, progress) {
+    const cheekL = point(marks, LM.cheekL, width, height);
+    const cheekR = point(marks, LM.cheekR, width, height);
+    const forehead = point(marks, LM.forehead, width, height);
+    const chin = point(marks, LM.chin, width, height);
+    if (!cheekL || !cheekR || !forehead || !chin) return;
+    const cx = (cheekL[0] + cheekR[0]) / 2;
+    const cy = (forehead[1] + chin[1]) / 2;
+    const rx = Math.max(24, dist(cheekL, cheekR) * 0.58);
+    const ry = Math.max(32, dist(forehead, chin) * 0.58);
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.92)";
+    ctx.lineWidth = Math.max(2, width * 0.004);
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "rgba(255,255,255,0.98)";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+    ctx.stroke();
+    const scanY = forehead[1] + (chin[1] - forehead[1]) * progress;
+    ctx.strokeStyle = "rgba(255,255,255,0.7)";
+    ctx.beginPath();
+    ctx.moveTo(cx - rx, scanY);
+    ctx.lineTo(cx + rx, scanY);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function eyeCenter(marks, outer, inner, width, height) {
     const a = point(marks, outer, width, height);
     const b = point(marks, inner, width, height);
@@ -616,60 +868,41 @@ export function mountTryOn(root, options) {
     return a || b;
   }
 
-  function drawFlatGlasses(marks, width, height) {
+  function drawRigidGlasses(marks, width, height) {
     if (!glasses || !fit) return;
     const eyeA = eyeCenter(marks, 33, 133, width, height);
     const eyeB = eyeCenter(marks, 263, 362, width, height);
     if (!eyeA || !eyeB) return;
     const eyeDist = dist(eyeA, eyeB);
     if (eyeDist < 12) return;
-    const nose = point(marks, LM.nose, width, height);
-    const midX = (eyeA[0] + eyeB[0]) / 2;
-    const midY = (eyeA[1] + eyeB[1]) / 2;
-    const axisX = (eyeB[0] - eyeA[0]) / eyeDist;
-    const axisY = (eyeB[1] - eyeA[1]) / eyeDist;
-    const yaw = nose ? Math.max(-0.7, Math.min(0.7, ((nose[0] - midX) * axisX + (nose[1] - midY) * axisY) / eyeDist)) : 0;
-    const scale = fit.eye ? (eyeDist / Math.max(Math.cos(yaw), 0.55)) / fit.eye : 1;
-    const drawW = (fit.face || eyeDist * 2.2) * scale * 0.94 * (state.scale / 100);
+    const scale = fit.eye ? eyeDist / fit.eye : 1;
+    const drawW = fit.face * 1.02 * scale * (state.scale / 100);
     const drawH = drawW * (glasses.height / Math.max(glasses.width, 1));
     const angle = Math.atan2(eyeB[1] - eyeA[1], eyeB[0] - eyeA[0]);
-    const cx = midX;
-    const cy = midY + drawH * 0.08 + state.dy * 0.45;
-    const near = 1 + Math.abs(yaw) * 0.18;
-    const far = 1 - Math.abs(yaw) * 0.28;
-    const leftScale = yaw < 0 ? far : near;
-    const rightScale = yaw < 0 ? near : far;
-    const shift = yaw * drawW * 0.16;
-    const corner = (lx, ly, sideScale) => {
-      const x = lx * sideScale + shift;
-      const y = ly * sideScale;
-      return [
-        cx + Math.cos(angle) * x - Math.sin(angle) * y,
-        cy + Math.sin(angle) * x + Math.cos(angle) * y,
-      ];
-    };
-    drawPerspective(ctx, glasses, [
-      corner(-drawW / 2, -drawH * 0.48, leftScale),
-      corner(drawW / 2, -drawH * 0.48, rightScale),
-      corner(drawW / 2, drawH * 0.52, rightScale),
-      corner(-drawW / 2, drawH * 0.52, leftScale),
-    ]);
+    const cx = (eyeA[0] + eyeB[0]) / 2;
+    const cy = (eyeA[1] + eyeB[1]) / 2 + drawH * 0.08 + state.dy * 0.45;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.drawImage(glasses, -drawW / 2, -drawH * 0.48, drawW, drawH);
+    ctx.restore();
   }
 
   function drawGlasses(matrix, width, height) {
-    if (!glasses || !fit || !matrix) return;
+    if (!glasses || !fit || !fit.glassW || !matrix) return;
     const ratio = fit.ratio;
-    const glassW = CANON_FACE * ratio * 0.94 * (state.scale / 100);
+    const glassW = fit.glassW * (state.scale / 100);
     const glassH = glassW * (glasses.height / Math.max(glasses.width, 1));
-    const cy = CANON_EYE_Y - 0.42 - state.dy * 0.012;
-    const cz = 3.45;
+    const cx = fit.cx || 0;
+    const cy = fit.cy - state.dy * 0.012;
+    const cz = fit.cz;
     const halfW = glassW / 2;
     const halfH = glassH / 2;
     const corners = [
-      [-halfW, cy + halfH, cz],
-      [halfW, cy + halfH, cz],
-      [halfW, cy - halfH, cz],
-      [-halfW, cy - halfH, cz],
+      [cx - halfW, cy + halfH, cz],
+      [cx + halfW, cy + halfH, cz],
+      [cx + halfW, cy - halfH, cz],
+      [cx - halfW, cy - halfH, cz],
     ].map((corner) => projectCanonical(matrix, corner, width, height));
     if (corners.some((corner) => !corner)) return;
     drawTemples(matrix, width, height, glassW, cy, cz, ratio);
@@ -747,7 +980,19 @@ export function mountTryOn(root, options) {
 
   function capture() {
     if (!canvas.width) return;
-    canvas.toBlob((blob) => {
+    const shot = document.createElement("canvas");
+    shot.width = canvas.width;
+    shot.height = canvas.height;
+    const paint = shot.getContext("2d");
+    paint.drawImage(canvas, 0, 0);
+    if (!glassesCanvas.hidden && glassesCanvas.width) {
+      if (facing === "user") {
+        paint.translate(shot.width, 0);
+        paint.scale(-1, 1);
+      }
+      paint.drawImage(glassesCanvas, 0, 0, shot.width, shot.height);
+    }
+    shot.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
       const box = root.querySelector("#shot-box");

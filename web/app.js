@@ -1,4 +1,4 @@
-import { mountTryOn } from "./tryon.js?v=rigid2";
+import { mountTryOn } from "./tryon.js?v=rigid4";
 import {
   applyDocument,
   etaLabel,
@@ -17,7 +17,7 @@ import {
   shopAddress,
   t,
   term,
-} from "./locale.js?v=rigid2";
+} from "./locale.js?v=rigid4";
 
 const CART_KEY = "moslem-cart-v1";
 const STEPS = ["تم التجهيز", "جاري التغليف", "خرج للتوصيل"];
